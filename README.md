@@ -94,11 +94,14 @@ python scripts/jobfinder.py validate --input output/jobs.json
 node scripts/build_tracker.mjs --input output/jobs.json --output output/jobs.xlsx
 python -m unittest discover -s tests -v
 node tests/test_tracker.mjs
+node tests/test_tracker_cases.mjs
 ```
 
 For live collection, create a source manifest from real employer boards discovered during research. See [research](references/research.md) and [the JSON contract](references/data-contract.md). The included demo jobs and manifest are fictional.
 
 The Python tests run offline. The tracker integration test uses the bundled spreadsheet runtime and writes temporary workbooks to your system temp folder. In a restricted sandbox, point `TEMP`/`TMP` and `JOB_FINDER_TEST_TMP` at a writable scratch directory first.
+
+The separate tracker case suite checks empty searches, invalid input, repeated refreshes, file aliases and a 500-job export. It writes test files under `.cache/` and a result report under `output/`; neither is part of the release. The alias case creates a temporary hardlink, which some restricted sandboxes block.
 
 ## Personal files and credentials
 
@@ -110,7 +113,7 @@ The ignore file also covers environment files, credential/key files, spreadsheet
 python scripts/check_release.py --history
 ```
 
-This checks the working files and Git history for common secret formats, private file types and personal machine paths. It reports file locations without printing matching secrets. It also inspects the demo workbook's XML. The collector uses public sources and rejects URLs with embedded credentials.
+This checks working files, staged contents and Git history for common secret formats, private file types and personal machine paths. It reports file locations without printing matching secrets. It parses workbook XML, including encoded text, and checks archived workbooks even if their filenames changed. The collector uses public sources and rejects URLs with embedded credentials.
 
 ## A few practical limits
 

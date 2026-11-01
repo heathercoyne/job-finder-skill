@@ -63,7 +63,7 @@ function literal(value) {
   if (typeof value !== 'string') return value;
   let clean = value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
   if (clean.length > 32767) clean = clean.slice(0, 32715) + '… [Excel cell limit; consult the source URL]';
-  return /^\s*[=+@-]/.test(clean) ? "'" + clean : clean;
+  return /^=/.test(clean) ? "'" + clean : clean;
 }
 
 function jsonCell(value) {
@@ -87,7 +87,27 @@ function urlKey(value) {
 }
 
 function aliases(job) {
-  return [...new Set([...(job.identity_keys || []), job.id && `id:${job.id}`, urlKey(job.posting_url), urlKey(job.apply_url)].filter(Boolean))];
+  const keys = job.identity_keys || [];
+  if (!Array.isArray(keys) || keys.some(key => typeof key !== 'string')) throw new Error('identity_keys must be an array of strings');
+  const posting = urlKey(job.posting_url), apply = urlKey(job.apply_url);
+  let specific = !apply || posting === apply;
+  if (posting && apply && !specific) {
+    const p = new URL(posting.slice(4)), a = new URL(apply.slice(4));
+    specific = p.origin === a.origin && p.pathname !== '/' && a.pathname.startsWith(p.pathname + '/') && [...p.searchParams].every(([key, value]) => a.searchParams.getAll(key).includes(value));
+    const ids = [String(job.source_id || ''), ...keys.filter(key => key.startsWith('ats:')).map(key => key.split(':').at(-1))];
+    const values = [...a.pathname.split('/'), ...a.searchParams.values()];
+    specific ||= ids.some(id => id.length >= 4 && values.includes(id));
+  }
+  return [...new Set([...keys.filter(key => specific || key !== apply), job.id && `id:${job.id}`, posting, specific && apply].filter(Boolean))];
+}
+
+function validateDate(value, label) {
+  if (value === null || value === undefined || value === '') return;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value)) throw new Error(`${label} must be an ISO date or timestamp`);
+  const date = new Date(value.slice(0, 10) + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value.slice(0, 10) || !Number.isFinite(Date.parse(value))) throw new Error(`Invalid calendar date in ${label}`);
+  const time = value.match(/T(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (time && (Number(time[1]) > 23 || Number(time[2]) > 59 || Number(time[3] || 0) > 59)) throw new Error(`Invalid time in ${label}`);
 }
 
 function display(value, key, compact = true) {
@@ -190,6 +210,14 @@ function combine(current, previous) {
     for (const key of ['salary_min', 'salary_max']) {
       if (raw[key] !== undefined && raw[key] !== null && (typeof raw[key] !== 'number' || !Number.isFinite(raw[key]))) throw new Error(`${key} must be a finite number or null`);
     }
+    if (raw.salary_min != null && raw.salary_max != null && raw.salary_min > raw.salary_max) throw new Error('Pay min exceeds pay max');
+    for (const key of ['deadline', 'date_posted', 'verified_at', 'first_found']) validateDate(raw[key], key);
+    if (raw.evidence !== undefined && !Array.isArray(raw.evidence)) throw new Error('evidence must be an array');
+    for (const item of raw.evidence || []) {
+      if (!item || !['field', 'text', 'url', 'fetched_at'].every(key => typeof item[key] === 'string' && item[key].trim())) throw new Error('Evidence needs field, text, url and fetched_at');
+      urlKey(item.url);
+      validateDate(item.fetched_at, 'evidence timestamp');
+    }
     ids.add(raw.id);
     for (const key of aliases(raw)) {
       if (currentKeys.has(key)) throw new Error('Duplicate current job links; run merge first');
@@ -254,9 +282,16 @@ async function main() {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   }
   const inputs = await Promise.all([args.input, args.previous].filter(Boolean).map(fileKey));
-  const outputs = await Promise.all([args.output, args.preview].filter(Boolean).map(fileKey));
+  const outputNames = [args.output, args.preview, args.output + '.inspect.ndjson'].filter(Boolean);
+  const outputs = await Promise.all(outputNames.map(fileKey));
   if (outputs.some(key => inputs.includes(key)) || new Set(outputs).size !== outputs.length) throw new Error('Output paths must differ from inputs and from each other');
-  for (const filename of [args.output, args.preview].filter(Boolean)) {
+  const inputStats = await Promise.all([args.input, args.previous].filter(Boolean).map(filename => fs.stat(filename)));
+  for (const filename of outputNames) {
+    let stat;
+    try { stat = await fs.stat(filename); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (stat && stat.ino !== 0 && inputStats.some(input => input.ino === stat.ino && input.dev === stat.dev)) throw new Error('An output aliases an input file');
+  }
+  for (const filename of outputNames) {
     if (!args.overwrite) {
       try { await fs.access(filename); throw new Error('Output exists; choose a new name or pass --overwrite'); }
       catch (error) { if (error.code !== 'ENOENT') throw error; }

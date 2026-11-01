@@ -23,8 +23,12 @@ JOB_FIELDS = {
     "location", "work_mode", "remote_eligibility", "employment_type", "salary_text", "salary_min", "salary_max",
     "salary_currency", "salary_period", "date_posted", "deadline", "deadline_text", "requirements",
     "application_materials", "description", "match_type", "fit", "fit_reasons", "gaps", "listing_status",
-    "shortlist", "exclusion_reason", "verified_at", "first_found", "evidence",
+    "shortlist", "exclusion_reason", "verified_at", "first_found", "evidence", "observed_at", "assessment",
 }
+ASSESSMENT = {"shortlist", "match_type", "fit"}
+ASSESSMENT_TEXT = {"fit_reasons", "gaps", "exclusion_reason"}
+SALARY = {"salary_text", "salary_min", "salary_max", "salary_currency", "salary_period"}
+FACTS = JOB_FIELDS - ASSESSMENT - {"id", "identity_keys", "first_found", "verified_at", "evidence", "observed_at", "assessment"}
 
 
 def now():
@@ -43,6 +47,13 @@ def write_json(path, value):
     temp.replace(target)
 
 
+def protect_inputs(output, inputs):
+    target = Path(output)
+    for source in map(Path, inputs):
+        if target.resolve() == source.resolve() or target.exists() and source.exists() and target.samefile(source):
+            raise ValueError("Output must differ from all input files")
+
+
 def canonical_url(value):
     if not isinstance(value, str) or not value:
         return ""
@@ -56,16 +67,43 @@ def canonical_url(value):
     return urlunsplit(("https", parts.hostname.lower(), parts.path.rstrip("/") or "/", urlencode(sorted(query)), ""))
 
 
+def specific_apply_url(job):
+    posting, apply = canonical_url(job.get("posting_url")), canonical_url(job.get("apply_url"))
+    if not apply or apply == posting:
+        return apply
+    p, a = urlsplit(posting), urlsplit(apply)
+    if p.netloc == a.netloc and p.path != "/" and a.path.startswith(p.path + "/") and set(parse_qsl(p.query)).issubset(parse_qsl(a.query)):
+        return apply
+    identifiers = [str(job.get("source_id") or "")] + [key.rsplit(":", 1)[-1] for key in job.get("identity_keys", []) if isinstance(key, str) and key.startswith("ats:")]
+    values = a.path.split("/") + [value for _, value in parse_qsl(a.query)]
+    return apply if any(len(value) >= 4 and value in values for value in identifiers) else ""
+
+
 def identity_keys(job):
-    keys = set(job.get("identity_keys") or [])
+    supplied = job.get("identity_keys") or []
+    if not isinstance(supplied, list) or any(not isinstance(key, str) or not key.startswith(("ats:", "url:")) for key in supplied):
+        raise ValueError("identity_keys must be an array of ATS or URL keys")
+    keys = {"url:" + canonical_url(key[4:]) if key.startswith("url:") else key for key in supplied}
     provider, board, source_id = (str(job.get(k) or "") for k in ("provider", "board", "source_id"))
     if provider in {"greenhouse", "lever", "ashby"} and board and source_id:
         keys.add(f"ats:{provider}:{board.casefold()}:{source_id}")
-    for field in ("posting_url", "apply_url"):
-        url = canonical_url(job.get(field))
+    apply = canonical_url(job.get("apply_url"))
+    specific = specific_apply_url(job)
+    if apply and not specific:
+        keys.discard("url:" + apply)
+    for url in (canonical_url(job.get("posting_url")), specific):
         if url:
             keys.add("url:" + url)
     return sorted(keys)
+
+
+def time_key(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00")) if value else datetime.min
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def known(field, value):
+    return value is not None and value != [] and (field in ASSESSMENT_TEXT or not isinstance(value, str) or value not in UNKNOWN)
 
 
 def normalize(job):
@@ -97,6 +135,15 @@ def normalize(job):
     if not isinstance(result.get("shortlist", False), bool):
         raise ValueError("shortlist must be boolean")
     result.setdefault("shortlist", False)
+    if result["match_type"] != "Unassessed":
+        choice = result.get("assessment") or {key: result[key] for key in ASSESSMENT}
+        if (not isinstance(choice, dict) or set(choice) != ASSESSMENT or not isinstance(choice.get("shortlist"), bool)
+                or choice.get("match_type") not in ENUMS["match_type"] - {"Unassessed"} or choice.get("fit") not in ENUMS["fit"]):
+            raise ValueError("Invalid assessment metadata")
+        for key in ASSESSMENT:
+            if result[key] != choice[key] and not (key == "shortlist" and not result[key] and result["listing_status"] in {"Closed", "Expired"}):
+                raise ValueError("Assessment metadata disagrees with the decision; remove metadata when reassessing")
+        result["assessment"] = choice
     if result["shortlist"] and result["listing_status"] != "Example":
         if not result.get("verified_at") or not result.get("evidence"):
             raise ValueError("Shortlisted jobs require verified_at and source evidence")
@@ -106,16 +153,33 @@ def normalize(job):
     if not isinstance(evidence, list):
         raise ValueError("evidence must be an array")
     for entry in evidence:
-        if not isinstance(entry, dict) or not entry.get("field") or not entry.get("text") or not entry.get("fetched_at"):
+        if not isinstance(entry, dict) or any(not isinstance(entry.get(key), str) or not entry[key].strip() for key in ("field", "text", "url", "fetched_at")):
             raise ValueError("Evidence requires field, text, url and fetched_at")
         if not canonical_url(entry.get("url")):
             raise ValueError("Missing evidence URL")
         datetime.fromisoformat(entry["fetched_at"].replace("Z", "+00:00"))
+    result["evidence"] = [{key: entry[key] for key in ("field", "url", "text", "fetched_at")} for entry in evidence]
     result["identity_keys"] = identity_keys(result)
     primary = next((x for x in result["identity_keys"] if x.startswith("ats:")), "url:" + result["posting_url"])
     result["id"] = "job-" + hashlib.sha256(primary.encode()).hexdigest()[:20]
     if not result.get("first_found"):
         result["first_found"] = result.get("verified_at") or now()
+    stamps = result.get("observed_at") or {}
+    if not isinstance(stamps, dict) or any(key not in FACTS | {"_assessment", "_compensation"} or value is not None and not isinstance(value, str) for key, value in stamps.items()):
+        raise ValueError("observed_at must map known fields to ISO timestamps or null")
+    for value in stamps.values():
+        time_key(value)
+    stamps = dict(stamps)
+    observed = result.get("verified_at")
+    assessed = observed or result["first_found"]
+    for key in FACTS:
+        if key in result and known(key, result[key]):
+            stamps.setdefault(key, assessed if key in ASSESSMENT_TEXT and result["match_type"] != "Unassessed" else observed)
+    if result["match_type"] != "Unassessed":
+        stamps.setdefault("_assessment", assessed)
+    if any(key in result and known(key, result[key]) for key in SALARY):
+        stamps.setdefault("_compensation", max((stamps[key] for key in SALARY if key in stamps), key=time_key))
+    result["observed_at"] = stamps
     return result
 
 
@@ -133,26 +197,36 @@ def merge_jobs(jobs):
             new_ats = {k for k in job["identity_keys"] if k.startswith("ats:")}
             if old_ats and new_ats and not old_ats.intersection(new_ats):
                 raise ValueError("Different requisitions share a URL; review before merging")
-            def timestamp(value):
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00")) if value else datetime.min
-                return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
-
-            older, newer = sorted((old, job), key=lambda x: timestamp(x.get("verified_at")))
-            combined = dict(older)
-            for key, value in newer.items():
-                if key in {"evidence", "identity_keys", "id", "first_found", "shortlist"}:
-                    continue
-                if value is not None and value != [] and not (isinstance(value, str) and value in UNKNOWN):
-                    combined[key] = value
-            assessments = [record for record in (older, newer) if record["match_type"] != "Unassessed"]
-            assessment = assessments[-1] if assessments else newer
-            for key in ("shortlist", "match_type", "fit", "fit_reasons", "gaps", "exclusion_reason"):
-                if key in assessment:
-                    combined[key] = assessment[key]
+            records = (old, job)
+            combined, stamps = {}, {}
+            for key in FACTS - SALARY:
+                candidates = [record for record in records if key in record and known(key, record[key])]
+                if candidates:
+                    winner = max(candidates, key=lambda record: (time_key(record["observed_at"][key]), len(str(record[key])), json.dumps(record[key], sort_keys=True)))
+                    combined[key], stamps[key] = winner[key], winner["observed_at"][key]
+            compensation = [record for record in records if "_compensation" in record["observed_at"]]
+            if compensation:
+                winner = max(compensation, key=lambda record: (time_key(record["observed_at"]["_compensation"]), json.dumps({key: record.get(key) for key in sorted(SALARY)}, sort_keys=True)))
+                for key in SALARY:
+                    if key in winner:
+                        combined[key] = winner[key]
+                        if key in winner["observed_at"]:
+                            stamps[key] = winner["observed_at"][key]
+                stamps["_compensation"] = winner["observed_at"]["_compensation"]
+            assessments = [record for record in records if record["match_type"] != "Unassessed"]
+            if assessments:
+                winner = max(assessments, key=lambda record: (time_key(record["observed_at"]["_assessment"]), not record["assessment"]["shortlist"], json.dumps(record["assessment"], sort_keys=True)))
+                combined["assessment"] = winner["assessment"]
+                combined.update(winner["assessment"])
+                stamps["_assessment"] = winner["observed_at"]["_assessment"]
             if combined.get("listing_status") in {"Closed", "Expired"}:
                 combined["shortlist"] = False
+            combined["observed_at"] = stamps
+            verified = [record["verified_at"] for record in records if record.get("verified_at")]
+            if verified:
+                combined["verified_at"] = max(verified, key=time_key)
             combined["identity_keys"] = sorted(set(old["identity_keys"] + job["identity_keys"]))
-            combined["first_found"] = min((old["first_found"], job["first_found"]), key=timestamp)
+            combined["first_found"] = min((old["first_found"], job["first_found"]), key=time_key)
             unique = {json.dumps(e, sort_keys=True): e for e in old["evidence"] + job["evidence"]}
             combined["evidence"] = list(unique.values())
             job = normalize(combined)

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
-from jobdata import write_json
+from jobdata import protect_inputs, write_json
 
 VAGUE = re.compile(r"\b(results[- ]driven|dynamic professional|proven track record|synerg\w*|passionate professional|go-getter|thought leader)\b", re.I)
 PLACEHOLDER = re.compile(r"\[[^\]\n]+\]|\b(?:TBD|TODO|INSERT METRIC|XX%)\b", re.I)
@@ -34,12 +35,18 @@ def main():
     parser.add_argument("--draft", required=True)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
-    source = Path(args.source).read_text(encoding="utf-8-sig")
-    draft = Path(args.draft).read_text(encoding="utf-8-sig")
-    result = audit(source, draft)
-    write_json(args.out, result)
-    print(f"Saved {args.out}: {len(result['findings'])} review prompts")
+    try:
+        protect_inputs(args.out, [args.source, args.draft])
+        source = Path(args.source).read_text(encoding="utf-8-sig")
+        draft = Path(args.draft).read_text(encoding="utf-8-sig")
+        result = audit(source, draft)
+        write_json(args.out, result)
+        print(f"Saved {args.out}: {len(result['findings'])} review prompts")
+        return 0
+    except (ValueError, OSError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

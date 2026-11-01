@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from jobdata import make_plan, merge_jobs, normalize, read_json, write_json
+from jobdata import make_plan, merge_jobs, normalize, protect_inputs, read_json, write_json
 
 
 def main():
@@ -31,6 +31,9 @@ def main():
     validate.add_argument("--input", required=True)
     args = parser.parse_args()
     try:
+        if args.command != "validate":
+            paths = {"plan": [getattr(args, "profile", "")], "collect": [getattr(args, "sources", "")], "merge": getattr(args, "inputs", [])}
+            protect_inputs(args.out, paths[args.command])
         if args.command == "plan":
             result = make_plan(read_json(args.profile))
         elif args.command == "collect":

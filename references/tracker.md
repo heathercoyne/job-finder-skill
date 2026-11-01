@@ -27,6 +27,8 @@ Read the existing Jobs sheet before rebuilding. Match by stable ID and canonical
 
 Write to a new path by default. Output and preview paths must differ from all inputs and from each other. Existing outputs require `--overwrite`. Identity collisions, duplicate/unnamed data headings and formulas in progress fields stop the rebuild so the original can be edited in place. If imported workbook content cannot be read, fail; never silently drop history.
 
+File-alias checks also protect hard-linked inputs and the exporter's inspection sidecar. New research dates and evidence are validated before export. Ordinary text such as a note beginning with a dash stays unchanged across refreshes.
+
 The builder reconstructs the three managed sheets. Arbitrary custom sheets, charts, macros and formatting are not round-tripped. If the user customized those, use the host's in-place spreadsheet editing workflow after inspecting the workbook; do not use the rebuild command. User-added literal columns survive; formulas in custom columns require in-place editing because moved references need their original workbook context.
 
 ## Delivery checks

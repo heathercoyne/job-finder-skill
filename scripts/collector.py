@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urljoin, urlsplit
@@ -134,7 +135,7 @@ class Client:
                         data = response.read(MAX_BYTES + 1)
                     if len(data) > MAX_BYTES:
                         raise CollectionError("Response exceeds 5 MB cap")
-                except OSError as error:
+                except (OSError, HTTPException) as error:
                     raise CollectionError(f"Request failed: {type(error).__name__}") from error
                 finally:
                     self.last[origin] = time.monotonic()
@@ -292,17 +293,21 @@ class JsonLdParser(HTMLParser):
             self.active = False
 
 
-def walk_json(value):
+def walk_json(value, errors=None):
     if isinstance(value, list):
         for child in value:
-            yield from walk_json(child)
+            yield from walk_json(child, errors)
     elif isinstance(value, dict):
         types = value.get("@type", [])
+        if not isinstance(types, (str, list)):
+            if errors is not None:
+                errors.append("Malformed JSON-LD type ignored")
+            types = []
         if "JobPosting" in ([types] if isinstance(types, str) else types):
             yield value
         for child in value.values():
             if isinstance(child, (list, dict)):
-                yield from walk_json(child)
+                yield from walk_json(child, errors)
 
 
 def location_text(value):
@@ -323,10 +328,10 @@ def parse_jsonld(source, fetched):
     for block in parser.blocks:
         try:
             payload = json.loads(block)
-        except ValueError:
+        except (ValueError, RecursionError):
             errors.append("Malformed JSON-LD block")
             continue
-        for item in walk_json(payload):
+        for item in walk_json(payload, errors):
             try:
                 url = urljoin(fetched["final_url"], item.get("url") or fetched["final_url"])
                 job = base(source, item, fetched, url, item.get("description", ""))
@@ -355,7 +360,7 @@ def parse_jsonld(source, fetched):
                     if deadline.tzinfo and deadline < datetime.now(timezone.utc) or not deadline.tzinfo and deadline.date() < datetime.now(timezone.utc).date():
                         job.update(listing_status="Expired", exclusion_reason="Published validity date has passed")
                 jobs.append(normalize(job))
-            except (ValueError, KeyError, TypeError) as error:
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
                 errors.append(f"Invalid JobPosting: {error}")
     return jobs, errors
 
@@ -404,6 +409,8 @@ def collect_one(source, client, args):
                     if not isinstance(item, dict):
                         raise ValueError("Job record is not an object")
                     title = item.get("title") or item.get("text") or ""
+                    if not isinstance(title, str):
+                        raise ValueError("Job title is not text")
                     if args.title and not any(t.casefold() in title.casefold() for t in args.title):
                         continue
                     parsed = parser(source, [item] if provider == "lever" else {"jobs": [item]}, fetched)
@@ -413,7 +420,7 @@ def collect_one(source, client, args):
                     if len(jobs) >= args.max_records:
                         warnings.append("Per-source record cap reached")
                         break
-                except (ValueError, KeyError, TypeError) as error:
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
                     warnings.append(f"Invalid record skipped: {str(error)[:150]}")
             if provider == "lever" and len(payload) == 100:
                 if page == 49:
@@ -424,13 +431,13 @@ def collect_one(source, client, args):
                 else:
                     warnings.append("Per-source record cap reached")
         break
-    if len(jobs) > args.max_records:
-        jobs = jobs[:args.max_records]
-        warnings.append("Per-source record cap reached")
     if args.title:
         jobs = [j for j in jobs if any(t.casefold() in j["title"].casefold() for t in args.title)]
     if args.location:
         jobs = [j for j in jobs if any(t.casefold() in j.get("location", "").casefold() for t in args.location)]
+    if len(jobs) > args.max_records:
+        jobs = jobs[:args.max_records]
+        warnings.append("Per-source record cap reached")
     return jobs, {"source": url, "status": "partial" if warnings else "ok", "count": len(jobs),
                   "checked_at": fetched["fetched_at"], "detail": "; ".join(warnings) or "Structured source retrieved; fit still requires assessment"}
 
@@ -455,7 +462,7 @@ def collect_sources(manifest, args):
                 jobs, log = future.result()
                 collected.extend(jobs)
                 coverage.append(log)
-            except (CollectionError, ValueError, OSError, KeyError, TypeError) as error:
+            except (CollectionError, ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError, HTTPException, RecursionError) as error:
                 label = f"{source.get('provider')}:{source.get('board')}"
                 if source.get("url"):
                     try:

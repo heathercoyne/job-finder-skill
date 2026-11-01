@@ -80,6 +80,10 @@ assert.throws(() => run('--input', changedJson, '--previous', edited, '--output'
 assert.throws(() => run('--input', changedJson, '--output', changedJson, '--overwrite'));
 assert.throws(() => run('--input', changedJson, '--output', path.join(dir, 'collision.xlsx'), '--preview', changedJson, '--overwrite'));
 assert.throws(() => run('--input', changedJson, '--output', refreshedPath));
+const orphan = path.join(dir, 'orphan.xlsx');
+await fs.writeFile(orphan + '.inspect.ndjson', 'Keep the existing inspection file');
+assert.throws(() => run('--input', changedJson, '--output', orphan));
+assert.equal(await fs.readFile(orphan + '.inspect.ndjson', 'utf8'), 'Keep the existing inspection file');
 const customSheet = refreshed.worksheets.add('My custom sheet');
 customSheet.getRange('A1').values = [['Keep me']];
 const customPath = path.join(dir, 'custom.xlsx');
