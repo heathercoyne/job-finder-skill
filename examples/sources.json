@@ -1,0 +1,9 @@
+{
+  "note": "Fictional template. Replace with employer boards and URLs discovered during research before collection.",
+  "sources": [
+    {"provider": "greenhouse", "board": "replace-with-verified-token", "company": "Replace with employer"},
+    {"provider": "lever", "board": "replace-with-verified-site", "region": "global", "company": "Replace with employer"},
+    {"provider": "ashby", "board": "replace-with-verified-board", "company": "Replace with employer"},
+    {"provider": "jsonld", "url": "https://example.com/jobs/replace-me"}
+  ]
+}

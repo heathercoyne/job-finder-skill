@@ -1,0 +1,4 @@
+interface:
+  display_name: "Job Finder"
+  short_description: "Find jobs, track applications and improve your resume"
+  default_prompt: "Use $job-finder-skill to find suitable jobs, build an Excel tracker, and help tailor my resume when I choose a role."

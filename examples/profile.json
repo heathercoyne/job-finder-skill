@@ -1,0 +1,14 @@
+{
+  "target_roles": ["Data analyst"],
+  "adjacent_roles": ["Business intelligence analyst", "Reporting analyst"],
+  "locations": ["London, UK"],
+  "work_modes": ["Hybrid", "Remote"],
+  "remote_regions": ["United Kingdom"],
+  "location_confirmed": true,
+  "seniority": "Early career",
+  "employment_types": ["Full-time"],
+  "skills": ["SQL", "Excel", "Python"],
+  "exclusions": [],
+  "exact_only": false,
+  "target_count": 50
+}

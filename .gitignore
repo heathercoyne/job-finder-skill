@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.cache/
+runs/
+output/
+private/
+*.xlsx
+*.png
+*.pdf
+*.docx
+*.zip
+*.inspect.ndjson
+.env
+.env.*
+!examples/demo-tracker.xlsx
