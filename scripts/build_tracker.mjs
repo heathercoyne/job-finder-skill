@@ -78,6 +78,7 @@ function urlKey(value) {
   if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) throw new Error('Only HTTPS links without credentials are allowed');
   u.hash = '';
   for (const key of [...u.searchParams.keys()]) {
+    if (['api_key', 'apikey', 'access_token', 'auth_token', 'authorization', 'client_secret', 'password', 'token'].includes(key.toLowerCase())) throw new Error('Use a public posting URL without credentials in its query');
     if (key.toLowerCase().startsWith('utm_') || ['gh_src', 'lever-source', 'lever-origin', 'gclid', 'fbclid'].includes(key.toLowerCase())) u.searchParams.delete(key);
   }
   u.searchParams.sort();
@@ -126,6 +127,9 @@ async function previousRows(previous, FileBlob, SpreadsheetFile) {
   const headerIndex = values.findIndex(row => row.includes('Job ID') && row.includes('Posting link') && row.includes('Status'));
   if (headerIndex < 0) throw new Error('Previous Jobs headings not found; history was not imported');
   const headers = values[headerIndex];
+  const named = headers.filter(Boolean);
+  if (new Set(named).size !== named.length) throw new Error('Duplicate column headings found; rename them before refreshing');
+  if (headers.some((name, index) => !name && values.slice(headerIndex + 1).some(row => row[index] !== null && row[index] !== ''))) throw new Error('A column with data has no heading; name it before refreshing');
   const known = new Map(FIELDS.map(([key, label]) => [label, key]));
   const custom = headers.map((label, index) => ({ label, index })).filter(x => x.label && !known.has(x.label));
   const metadata = new Map();
@@ -152,6 +156,7 @@ async function previousRows(previous, FileBlob, SpreadsheetFile) {
     const record = { _custom: {} };
     for (let j = 0; j < headers.length; j++) {
       const key = known.get(headers[j]);
+      if (EDITABLE.has(key) && formulas[i]?.[j]) throw new Error('Formulas in progress fields require an in-place spreadsheet edit to preserve them');
       if (key) record[key] = ['posting_url', 'apply_url'].includes(key) ? decodeLink(cells[j], formulas[i]?.[j]) : cells[j];
       else if (headers[j]) {
         if (formulas[i]?.[j]) throw new Error('Custom formula columns require an in-place editing workflow.');
@@ -179,6 +184,12 @@ function combine(current, previous) {
   const used = new Set(), rows = [], details = [], ids = new Set(), currentKeys = new Set();
   for (const raw of current) {
     if (!raw.id || ids.has(raw.id)) throw new Error('Missing or duplicate current job IDs; run merge first');
+    for (const key of ['company', 'title', 'posting_url']) {
+      if (typeof raw[key] !== 'string' || !raw[key].trim()) throw new Error(`Missing ${key}; validate the research JSON first`);
+    }
+    for (const key of ['salary_min', 'salary_max']) {
+      if (raw[key] !== undefined && raw[key] !== null && (typeof raw[key] !== 'number' || !Number.isFinite(raw[key]))) throw new Error(`${key} must be a finite number or null`);
+    }
     ids.add(raw.id);
     for (const key of aliases(raw)) {
       if (currentKeys.has(key)) throw new Error('Duplicate current job links; run merge first');
@@ -199,7 +210,7 @@ function combine(current, previous) {
       job._custom = old._custom;
     }
     if (old || raw.shortlist === true) {
-      if (!old && raw.listing_status !== 'Example' && (!raw.verified_at || !raw.evidence?.length || raw.listing_status !== 'Open' || raw.match_type === 'Unassessed')) throw new Error('New shortlist rows require open, assessed, source-verified jobs');
+      if (!old && raw.listing_status !== 'Example' && (!raw.verified_at || !raw.evidence?.length || raw.listing_status !== 'Open' || !['Exact', 'Adjacent', 'Resume-based'].includes(raw.match_type))) throw new Error('New shortlist rows require open, assessed, source-verified jobs');
       rows.push(job);
     }
     details.push(job);
@@ -236,10 +247,20 @@ function styleTable(sheet, row, headers, data, widths, name, editableColumns = [
 
 async function main() {
   const args = argsFrom(process.argv.slice(2));
-  if (args.previous && path.resolve(args.previous) === path.resolve(args.output)) throw new Error('Write refreshes to a new path to protect the original workbook');
-  if (!args.overwrite) {
-    try { await fs.access(args.output); throw new Error('Output exists; choose a new name or pass --overwrite'); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  async function fileKey(filename) {
+    let resolved;
+    try { resolved = await fs.realpath(filename); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; resolved = path.resolve(filename); }
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  }
+  const inputs = await Promise.all([args.input, args.previous].filter(Boolean).map(fileKey));
+  const outputs = await Promise.all([args.output, args.preview].filter(Boolean).map(fileKey));
+  if (outputs.some(key => inputs.includes(key)) || new Set(outputs).size !== outputs.length) throw new Error('Output paths must differ from inputs and from each other');
+  for (const filename of [args.output, args.preview].filter(Boolean)) {
+    if (!args.overwrite) {
+      try { await fs.access(filename); throw new Error('Output exists; choose a new name or pass --overwrite'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
   }
   const input = JSON.parse((await fs.readFile(args.input, 'utf8')).replace(/^\uFEFF/, ''));
   if (!Array.isArray(input.jobs)) throw new Error('Input must be a job envelope');
@@ -276,9 +297,10 @@ async function main() {
   jobs.getRange(`${deadlineCol}${HEADER + 1}:${deadlineCol}${last}`).conditionalFormats.addCustom(`AND(ISNUMBER($${deadlineCol}${HEADER + 1}),$${deadlineCol}${HEADER + 1}>=TODAY(),$${deadlineCol}${HEADER + 1}<=TODAY()+7,${terminal})`, { fill: '#FFE5B4' });
   jobs.getRange('A2').values = [[rows.length && rows.every(j => j.listing_status === 'Example') ? 'Job applications (fictional demo)' : 'Job applications']];
   jobs.getRange('A2').format.font = { name: 'Arial', size: 16, bold: true, color: '#263F61' };
-  jobs.getRange('A4').formulas = [[`=COUNTA(AG9:AG${last})&" jobs"`]];
-  jobs.getRange('C4').formulas = [[`=COUNTIFS(A9:A${last},"Applied")&" applied"`]];
-  jobs.getRange('E4').formulas = [[`=COUNTIFS(A9:A${last},"Interview")&" interviews"`]];
+  const summaryEnd = Math.max(last + 1000, 5008);
+  jobs.getRange('A4').formulas = [[`=COUNTA(D9:D${summaryEnd})&" jobs"`]];
+  jobs.getRange('C4').formulas = [[`=COUNTIFS(A9:A${summaryEnd},"Applied")&" applied"`]];
+  jobs.getRange('E4').formulas = [[`=COUNTIFS(A9:A${summaryEnd},"Interview")&" interviews"`]];
   jobs.getRange('A6').values = [['Amber cells are yours to edit. Filter the headings to narrow the list. Full source detail is on Details.']];
   jobs.getRange('A6').format.font = { name: 'Arial', size: 10, italic: true, color: '#5B6777' };
   const detailFields = [['id', 'Job ID', 29], ['company', 'Company', 24], ['title', 'Role', 34], ['shortlist', 'Shortlisted', 13],

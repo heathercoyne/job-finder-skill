@@ -17,13 +17,15 @@ Jobs is the primary application table. Summary counts sit above it. Status, prio
 
 Status and priority have dropdowns. Application dates, outcome and notes are ordinary editable cells. Summary formulas update as the user changes statuses. Apply links are clickable. Deadline colors react to a nearby due date, excluding terminal applications. Deadline date is a planning aid: original wording/offset remains next to it and takes precedence.
 
+Summary formulas include at least 1,000 rows beyond the exported table, with no extra blank rows added to the table. Refresh after larger manual additions to extend that range.
+
 Details preserves full requirements, application materials, descriptions, fit rationale, source evidence, identity aliases, excluded/unassessed candidates and exclusion reasons. This supports compact Jobs rows without losing source detail. Search log records source/query coverage, errors, truncation and gaps. It also explains the editable fields and the distinction between listing availability and application status.
 
 ## Refresh contract
 
 Read the existing Jobs sheet before rebuilding. Match by stable ID and canonical posting/apply links. Preserve user-owned cells, including deliberately cleared dates/notes and custom status/priority text. Preserve user-added Jobs columns and rows. Unmatched previous rows stay with listing availability `Not rechecked`; a search absence never means rejected or closed. Source refresh updates research fields, not application progress.
 
-Write to a new path by default. The script refuses an output equal to `--previous` and refuses to overwrite an existing output unless `--overwrite` is explicit. Identity collisions fail rather than arbitrarily assigning application history. If imported workbook content cannot be read, fail; never silently drop history.
+Write to a new path by default. Output and preview paths must differ from all inputs and from each other. Existing outputs require `--overwrite`. Identity collisions, duplicate/unnamed data headings and formulas in progress fields stop the rebuild so the original can be edited in place. If imported workbook content cannot be read, fail; never silently drop history.
 
 The builder reconstructs the three managed sheets. Arbitrary custom sheets, charts, macros and formatting are not round-tripped. If the user customized those, use the host's in-place spreadsheet editing workflow after inspecting the workbook; do not use the rebuild command. User-added literal columns survive; formulas in custom columns require in-place editing because moved references need their original workbook context.
 

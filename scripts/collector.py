@@ -4,6 +4,7 @@ import hashlib
 import html
 import ipaddress
 import json
+import math
 import re
 import socket
 import threading
@@ -22,6 +23,17 @@ from jobdata import canonical_url, merge_jobs, normalize, now, read_json, write_
 
 USER_AGENT = "JobFinderSkill/1.0"
 MAX_BYTES = 5_000_000
+
+
+def public_posting_api(url):
+    parts = urlsplit(url)
+    patterns = {
+        "api.ashbyhq.com": r"/posting-api/job-board/[A-Za-z0-9_-]+",
+        "boards-api.greenhouse.io": r"/v1/boards/[A-Za-z0-9_-]+/jobs",
+        "api.lever.co": r"/v0/postings/[A-Za-z0-9_-]+",
+        "api.eu.lever.co": r"/v0/postings/[A-Za-z0-9_-]+",
+    }
+    return parts.hostname in patterns and re.fullmatch(patterns[parts.hostname], parts.path) is not None
 
 
 class CollectionError(Exception):
@@ -146,6 +158,8 @@ class Client:
                     code, _, text, _ = self.network(origin + "/robots.txt", check_robots=False)
                     if code in {404, 410}:
                         self.robots[origin] = True
+                    elif code == 401:
+                        self.robots[origin] = "public-api-only"
                     elif code == 200:
                         parser = RobotFileParser()
                         parser.parse(text.splitlines())
@@ -158,11 +172,15 @@ class Client:
                 except (CollectionError, ValueError):
                     self.robots[origin] = False
             rule = self.robots[origin]
-            if rule is False or rule is not True and not rule.can_fetch(USER_AGENT, url):
+            allowed = rule is True or rule == "public-api-only" and public_posting_api(url)
+            if isinstance(rule, RobotFileParser):
+                allowed = rule.can_fetch(USER_AGENT, url)
+            if not allowed:
                 raise CollectionError("Robots disallow or robots unavailable")
 
     def get(self, url):
-        canonical_url(url)
+        if not canonical_url(url):
+            raise ValueError("Source URL must be a nonblank HTTPS URL")
         path = self.cache / (hashlib.sha256(url.encode()).hexdigest() + ".json")
         if path.exists() and not self.refresh:
             try:
@@ -323,7 +341,9 @@ def parse_jsonld(source, fetched):
                 salary = item.get("baseSalary")
                 if salary is not None:
                     job["salary_text"] = json.dumps(salary, ensure_ascii=False)
-                    if isinstance(salary, dict):
+                    if isinstance(salary, (int, float)) and not isinstance(salary, bool):
+                        job.update(salary_min=salary, salary_max=salary, salary_currency=item.get("salaryCurrency"))
+                    elif isinstance(salary, dict):
                         value = salary.get("value")
                         job["salary_currency"] = salary.get("currency")
                         if isinstance(value, dict):
@@ -362,7 +382,12 @@ def collect_one(source, client, args):
     for page in range(50 if provider == "lever" else 1):
         try:
             fetched = client.get(url)
-        except CollectionError as error:
+            if provider != "jsonld":
+                payload = json.loads(fetched["body"])
+                items = payload if provider == "lever" else payload["jobs"]
+                if not isinstance(items, list):
+                    raise ValueError("Feed jobs must be an array")
+        except (CollectionError, ValueError, KeyError, TypeError) as error:
             if not jobs:
                 raise
             warnings.append(f"Pagination stopped with partial results: {error}")
@@ -373,11 +398,11 @@ def collect_one(source, client, args):
             if not parsed:
                 warnings.append("No usable JobPosting JSON-LD; use browser/manual extraction")
         else:
-            payload = json.loads(fetched["body"])
             parser = {"greenhouse": parse_greenhouse, "lever": parse_lever, "ashby": parse_ashby}[provider]
-            items = payload if provider == "lever" else payload["jobs"]
             for item in items:
                 try:
+                    if not isinstance(item, dict):
+                        raise ValueError("Job record is not an object")
                     title = item.get("title") or item.get("text") or ""
                     if args.title and not any(t.casefold() in title.casefold() for t in args.title):
                         continue
@@ -411,11 +436,13 @@ def collect_one(source, client, args):
 
 
 def collect_sources(manifest, args):
-    if not 1 <= args.workers <= 8 or args.max_requests < 1 or args.max_seconds <= 0 or args.max_records < 1 or args.delay < 0:
+    if not 1 <= args.workers <= 8 or args.max_requests < 1 or not math.isfinite(args.max_seconds) or args.max_seconds <= 0 or args.max_records < 1 or not math.isfinite(args.delay) or args.delay < 0:
         raise ValueError("Workers must be 1–8 and budgets must be positive")
+    if not isinstance(manifest, dict):
+        raise ValueError("Source manifest must be an object")
     sources = manifest["sources"]
-    if not isinstance(sources, list):
-        raise ValueError("sources must be an array")
+    if not isinstance(sources, list) or any(not isinstance(source, dict) for source in sources):
+        raise ValueError("sources must be an array of objects")
     unique = {json.dumps(s, sort_keys=True): s for s in sources}
     client = Client(args.cache, workers=args.workers, delay=args.delay, max_requests=args.max_requests,
                     max_seconds=args.max_seconds, refresh=args.refresh)
@@ -429,7 +456,13 @@ def collect_sources(manifest, args):
                 collected.extend(jobs)
                 coverage.append(log)
             except (CollectionError, ValueError, OSError, KeyError, TypeError) as error:
-                coverage.append({"source": source.get("url") or f"{source.get('provider')}:{source.get('board')}",
+                label = f"{source.get('provider')}:{source.get('board')}"
+                if source.get("url"):
+                    try:
+                        label = canonical_url(source["url"]) or "Invalid source URL (redacted)"
+                    except ValueError:
+                        label = "Invalid source URL (redacted)"
+                coverage.append({"source": label,
                                  "status": "unavailable", "count": 0, "checked_at": now(), "detail": str(error)[:500]})
     merged = merge_jobs(collected)
     merged.sort(key=lambda j: j["id"])

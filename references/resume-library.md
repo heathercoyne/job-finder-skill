@@ -1,6 +1,6 @@
 # Resume reference library
 
-Reviewed 2026-11-01. These are official career-service resources and original templates in this repository. They support repeatable research; this skill does not claim to have been trained on a private resume collection. Do not redistribute full third-party guides or sample resumes as repository assets.
+Reviewed 2026-11-01. Use these career-service examples alongside the original templates in this repository. Open the examples relevant to the applicant and target role. Keep links to third-party guides rather than copying them into the repository.
 
 ## Start with the relevant examples
 
@@ -13,7 +13,7 @@ Reviewed 2026-11-01. These are official career-service resources and original te
 | [Yale STEM technical sample](https://ocs.yale.edu/resources/stemconnect-technical-resume-sample/) | Technical resume resource and its linked sample | Technical projects and skills presentation |
 | [Yale accomplishment bullets](https://ocs.yale.edu/resources/writing-impactful-resume-bullets/) | How to express contribution and evidence | Turning vague duty statements into supported bullets |
 
-Use the landing-page links to recover a moved download. Some linked files are DOCX and need document tools; do not mistake a search snippet for reading the example. The Yale bullet page and some downloads were rate-limited/unsupported during the initial review, so re-open before relying on their full contents. MIT's linked sample PDF and the three main guidance hubs were inspected.
+Use the landing pages to recover moved downloads. Some samples are DOCX and need document tools. If a source is unavailable, use another relevant example and note the missing reference in the editing summary.
 
 ## What the examples change
 

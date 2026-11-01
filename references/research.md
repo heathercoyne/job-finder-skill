@@ -65,7 +65,9 @@ Optional `--title` and `--location` filters are literal, case-insensitive substr
 
 The collector uses the Python standard library, bounded threads, a shared per-origin delay, finite request/time/record budgets and a six-hour disk cache. The original fetch timestamp survives a cache hit. `--refresh` bypasses the content cache. DNS checks reject non-public targets and redirects are checked again. Only HTTPS public URLs on standard ports are accepted; no ambient proxies, cookies or credentials are used.
 
-Robots 404/410 means no robots file; explicit disallow, 401/403, or robots retrieval failures stop automated collection on that origin. Respect published site restrictions beyond robots too. A 429/503 may retry once after a short bounded `Retry-After`; longer waits are logged for later. Do not add proxy rotation or CAPTCHA bypass. Collection failures remain in the coverage log and other sources continue.
+Robots 404/410 means no robots file. If robots.txt returns 401, only the exact documented public posting endpoints for the four supported ATS API hosts may continue. RFC 9309 treats 4xx robots responses as unavailable; this exception avoids confusing an API host's authenticated root route with a crawl rule. Ordinary pages still stop on robots 401. Explicit disallow rules, robots 403, network failures and server errors stop collection. The posting endpoint's own 401/403 always stops the request. No credentials or authentication bypass are attempted.
+
+Respect published site restrictions beyond robots too. A 429/503 may retry once after a short bounded `Retry-After`; longer waits are logged for later. Do not add proxy rotation or CAPTCHA bypass. Collection failures remain in the coverage log and other sources continue.
 
 ## Primary implementation references
 
@@ -75,5 +77,6 @@ Checked 2026-11-01. Recheck these when a provider changes its response:
 - [Lever public Postings API](https://github.com/lever/postings-api)
 - [Ashby public job postings](https://developers.ashbyhq.com/docs/public-job-posting-api)
 - [Schema.org JobPosting](https://schema.org/JobPosting)
+- [Robots response handling, RFC 9309 §2.3.1](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1)
 
 Use public posting APIs only; the skill does not call application submission endpoints.

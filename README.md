@@ -77,11 +77,13 @@ application dates and notes I've already entered.
 
 The resume part should make your actual experience clearer and more relevant. It can reorganize sections, cut filler, rewrite vague bullets and bring useful evidence forward. It keeps your titles, dates, qualifications and level of contribution honest. If a better bullet needs a fact it doesn't have, it asks.
 
-The templates are starting points. The skill can use your existing format, or choose a simple layout for early-career, technical or experienced applicants. DOCX/PDF output needs document tools in the host; otherwise it can return editable text. No made-up metrics, generic “results-driven professional” paragraphs, keyword stuffing or promises about getting an interview.
+The templates are starting points. It can keep your existing format or choose a simple layout for early-career, technical or experienced applicants. With document tools available, it can produce DOCX/PDF; otherwise it returns editable text. The writing should be specific and natural. No made-up metrics, generic “results-driven professional” paragraphs or keyword stuffing.
 
 ## Running the scripts yourself
 
-The collection and data scripts need Python 3.10+ and use the standard library. The Excel builder needs Node.js and the `@oai/artifact-tool` spreadsheet runtime supplied by the host. In Codex, ask it to load its workspace dependencies; no repo-local npm install is needed. See [tracker setup](references/tracker.md) if the runtime isn't found. The skill uses the host's web search and model; it doesn't ask you for an OpenAI API key.
+Run the skill inside Codex with web access. The Python scripts are helpers; they don't search the web or rewrite a resume by themselves.
+
+The helpers need Python 3.10+ with no extra Python packages. Excel export uses Node.js and the `@oai/artifact-tool` library bundled with supported Codex desktop environments. Ask Codex to load its workspace dependencies if `python` or `node` is missing, or if Windows opens the Microsoft Store instead. Codex can then use the full executable paths it receives. No npm install or OpenAI API key is needed. See [tracker setup](references/tracker.md) for other environments.
 
 From this folder:
 
@@ -97,6 +99,18 @@ node tests/test_tracker.mjs
 For live collection, create a source manifest from real employer boards discovered during research. See [research](references/research.md) and [the JSON contract](references/data-contract.md). The included demo jobs and manifest are fictional.
 
 The Python tests run offline. The tracker integration test uses the bundled spreadsheet runtime and writes temporary workbooks to your system temp folder. In a restricted sandbox, point `TEMP`/`TMP` and `JOB_FINDER_TEST_TMP` at a writable scratch directory first.
+
+## Personal files and credentials
+
+This repo contains code, templates, public reference links and fictional examples. Keep your resumes, profiles, search results and application trackers outside the installed folder. If you work inside a checkout, use `private/` or `runs/`; both are ignored.
+
+The ignore file also covers environment files, credential/key files, spreadsheets, documents and common search-data exports. Only the reviewed examples are included. Before publishing changes, run:
+
+```text
+python scripts/check_release.py --history
+```
+
+This checks the working files and Git history for common secret formats, private file types and personal machine paths. It reports file locations without printing matching secrets. It also inspects the demo workbook's XML. The collector uses public sources and rejects URLs with embedded credentials.
 
 ## A few practical limits
 

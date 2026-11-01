@@ -68,8 +68,59 @@ class DataTests(unittest.TestCase):
         result = make_plan({"target_roles": ["Analyst"], "work_modes": ["Remote"], "location_confirmed": True})
         self.assertTrue(result["clarifications"])
 
+    def test_plan_pairs_arrangements_and_keeps_constraints(self):
+        profile = {"target_roles": ["Data analyst"], "adjacent_roles": ["BI analyst"], "exact_only": True,
+                   "location_confirmed": True, "locations": ["London, UK"], "remote_regions": ["United Kingdom"],
+                   "work_modes": ["Hybrid", "Remote"], "seniority": "Junior", "employment_types": ["Full-time"],
+                   "skills": ["SQL"], "exclusions": ["Recruitment agencies"]}
+        result = make_plan(profile)
+        self.assertFalse(result["clarifications"])
+        self.assertEqual(len(result["tasks"]), 1)
+        self.assertEqual(result["tasks"][0]["constraints"]["exclusions"], profile["exclusions"])
+        for query in result["queries"]:
+            self.assertEqual(query["lane"], "Exact")
+            self.assertIn(query["work_mode"].lower(), query["query"])
+            self.assertEqual(query["region"], "United Kingdom" if query["work_mode"] == "Remote" else "London, UK")
+        self.assertTrue(any("Junior" in query["query"] and "Full-time" in query["query"] for query in result["queries"]))
+
+    def test_invalid_profile_types_fail_clearly(self):
+        for profile in ({"target_roles": "Analyst"}, {"target_count": -1}, {"work_modes": ["Anywhere"]}):
+            with self.assertRaises(ValueError):
+                make_plan(profile)
+
+    def test_normalization_drops_unrelated_private_metadata(self):
+        result = normalize(job(resume="Personal work history", candidate_email="person@example.com", api_key="dummy"))
+        self.assertNotIn("resume", result)
+        self.assertNotIn("candidate_email", result)
+        self.assertNotIn("api_key", result)
+        with self.assertRaises(ValueError):
+            canonical_url("https://example.com/job?access_token=not-a-real-key")
+
+    def test_latest_assessment_can_remove_a_shortlist_entry(self):
+        evidence = [{"field": "posting", "text": "Example source", "url": "https://example.com/jobs/1", "fetched_at": now()}]
+        earlier = job(shortlist=True, match_type="Exact", fit="Strong", listing_status="Open", evidence=evidence, verified_at="2026-10-01T00:00:00Z")
+        excluded = job(shortlist=False, match_type="Exact", listing_status="Open", exclusion_reason="Outside commuting area", verified_at="2026-10-02T00:00:00Z")
+        self.assertFalse(merge_jobs([earlier, excluded])[0]["shortlist"])
+        feed = job(listing_status="Open", verified_at="2026-10-03T00:00:00Z")
+        self.assertFalse(merge_jobs([earlier, excluded, feed])[0]["shortlist"])
+
 
 class ParsingTests(unittest.TestCase):
+    def test_numeric_schema_salary_remains_numeric_without_guessing_period(self):
+        posting = {"@type": "JobPosting", "title": "Analyst", "hiringOrganization": {"name": "Employer"}, "baseSalary": 42000, "salaryCurrency": "GBP"}
+        records, warnings = parse_jsonld({"provider": "jsonld"}, fetched('<script type="application/ld+json">' + json.dumps(posting) + '</script>'))
+        self.assertFalse(warnings)
+        self.assertEqual(records[0]["salary_min"], 42000)
+        self.assertEqual(records[0]["salary_currency"], "GBP")
+        self.assertNotIn("salary_period", records[0])
+
+    def test_malformed_feed_record_does_not_discard_valid_neighbors(self):
+        from unittest.mock import Mock
+        client = Namespace(get=Mock(return_value=fetched(json.dumps([None, {"id": "1", "text": "Analyst", "hostedUrl": "https://example.com/1"}]))))
+        records, log = collect_one({"provider": "lever", "board": "x"}, client, Namespace(max_records=50, title=[], location=[]))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(log["status"], "partial")
+
     def test_greenhouse_uses_updated_timestamp_only_as_evidence(self):
         result = parse_greenhouse({"provider": "greenhouse", "board": "x"}, {"jobs": [{"id": 1, "title": "Analyst", "absolute_url": "https://example.com/1", "content": "<p>SQL &amp; Python</p>", "updated_at": "2026-11-01"}]}, fetched())
         self.assertEqual(result[0]["description"], "SQL & Python")
@@ -109,6 +160,21 @@ class ParsingTests(unittest.TestCase):
 
 
 class NetworkTests(unittest.TestCase):
+    def test_missing_robots_on_public_api_does_not_enable_other_routes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Client(tmp)
+            with patch.object(client, "network", return_value=(401, {}, "Unauthorized", "https://api.ashbyhq.com/robots.txt")):
+                client.check_robots("https://api.ashbyhq.com", "https://api.ashbyhq.com/posting-api/job-board/example")
+                with self.assertRaises(CollectionError):
+                    client.check_robots("https://api.ashbyhq.com", "https://api.ashbyhq.com/account")
+
+    def test_posting_endpoint_authentication_error_always_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Client(tmp)
+            with patch.object(client, "network", return_value=(401, {}, "Unauthorized", "https://api.ashbyhq.com/posting-api/job-board/example")):
+                with self.assertRaises(CollectionError):
+                    client.get("https://api.ashbyhq.com/posting-api/job-board/example")
+
     def test_private_destinations_rejected(self):
         with patch("collector.socket.getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]):
             with self.assertRaises(CollectionError):
@@ -140,6 +206,11 @@ class NetworkTests(unittest.TestCase):
 
 
 class ResumeTests(unittest.TestCase):
+    def test_markdown_links_are_not_unfinished_placeholders(self):
+        result = audit("Portfolio", "[Portfolio](https://example.com/project)\n[Confirm dates]")
+        placeholders = [item for item in result["findings"] if item["kind"] == "placeholder"]
+        self.assertEqual([item["line"] for item in placeholders], [2])
+
     def test_new_metrics_and_unresolved_template_tokens_are_flagged(self):
         result = audit("Prepared weekly reports.", "- Cut reporting time by 40%.\n[Confirm dates]\nResults-driven professional")
         kinds = {x["kind"] for x in result["findings"]}

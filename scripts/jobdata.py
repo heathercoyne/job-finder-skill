@@ -17,7 +17,14 @@ ENUMS = {
     "listing_status": {"Open", "Closed", "Expired", "Unavailable", "Not rechecked", "Example"},
 }
 TRACKING = {"gh_src", "lever-source", "lever-origin", "gclid", "fbclid"}
-USER_FIELDS = {"status", "priority", "applied_on", "interview_on", "follow_up_on", "outcome", "notes"}
+SENSITIVE_QUERY = {"api_key", "apikey", "access_token", "auth_token", "authorization", "client_secret", "password", "token"}
+JOB_FIELDS = {
+    "id", "identity_keys", "company", "title", "posting_url", "apply_url", "provider", "board", "source_id",
+    "location", "work_mode", "remote_eligibility", "employment_type", "salary_text", "salary_min", "salary_max",
+    "salary_currency", "salary_period", "date_posted", "deadline", "deadline_text", "requirements",
+    "application_materials", "description", "match_type", "fit", "fit_reasons", "gaps", "listing_status",
+    "shortlist", "exclusion_reason", "verified_at", "first_found", "evidence",
+}
 
 
 def now():
@@ -42,6 +49,8 @@ def canonical_url(value):
     parts = urlsplit(value.strip())
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.port not in (None, 443):
         raise ValueError("Expected an HTTPS URL on port 443 without embedded credentials")
+    if any(k.casefold() in SENSITIVE_QUERY for k, _ in parse_qsl(parts.query)):
+        raise ValueError("Credential-like URL parameters are not supported; use the public posting URL")
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
              if not k.lower().startswith("utm_") and k.lower() not in TRACKING]
     return urlunsplit(("https", parts.hostname.lower(), parts.path.rstrip("/") or "/", urlencode(sorted(query)), ""))
@@ -60,7 +69,9 @@ def identity_keys(job):
 
 
 def normalize(job):
-    result = {k: v for k, v in job.items() if k not in USER_FIELDS}
+    if not isinstance(job, dict):
+        raise ValueError("Each job must be an object")
+    result = {k: v for k, v in job.items() if k in JOB_FIELDS}
     for field in ("company", "title", "posting_url"):
         if not isinstance(result.get(field), str) or not result[field].strip():
             raise ValueError(f"Missing {field}")
@@ -133,7 +144,11 @@ def merge_jobs(jobs):
                     continue
                 if value is not None and value != [] and not (isinstance(value, str) and value in UNKNOWN):
                     combined[key] = value
-            combined["shortlist"] = old.get("shortlist", False) or job.get("shortlist", False)
+            assessments = [record for record in (older, newer) if record["match_type"] != "Unassessed"]
+            assessment = assessments[-1] if assessments else newer
+            for key in ("shortlist", "match_type", "fit", "fit_reasons", "gaps", "exclusion_reason"):
+                if key in assessment:
+                    combined[key] = assessment[key]
             if combined.get("listing_status") in {"Closed", "Expired"}:
                 combined["shortlist"] = False
             combined["identity_keys"] = sorted(set(old["identity_keys"] + job["identity_keys"]))
@@ -148,6 +163,22 @@ def merge_jobs(jobs):
 
 
 def make_plan(profile):
+    if not isinstance(profile, dict):
+        raise ValueError("Profile must be an object")
+    array_fields = ("target_roles", "adjacent_roles", "locations", "work_modes", "remote_regions", "employment_types", "skills", "exclusions")
+    for field in array_fields:
+        value = profile.get(field, [])
+        if not isinstance(value, list) or any(not isinstance(x, str) or not x.strip() for x in value):
+            raise ValueError(f"{field} must be an array of nonblank strings")
+    if any(mode not in {"Remote", "Hybrid", "On-site"} for mode in profile.get("work_modes", [])):
+        raise ValueError("work_modes must use Remote, Hybrid or On-site")
+    if "seniority" in profile and not isinstance(profile["seniority"], str):
+        raise ValueError("seniority must be a string")
+    for field in ("exact_only", "location_confirmed"):
+        if field in profile and not isinstance(profile[field], bool):
+            raise ValueError(f"{field} must be boolean")
+    if isinstance(profile.get("target_count", 50), bool) or not isinstance(profile.get("target_count", 50), int) or profile.get("target_count", 50) < 1:
+        raise ValueError("target_count must be a positive integer")
     roles = profile.get("target_roles") or []
     questions = []
     if not roles:
@@ -161,16 +192,25 @@ def make_plan(profile):
     lanes = {"Exact": roles}
     if not profile.get("exact_only"):
         lanes["Adjacent"] = profile.get("adjacent_roles") or []
-    regions = list(dict.fromkeys((profile.get("locations") or []) + (profile.get("remote_regions") or [])))
+    constraints = {field: profile[field] for field in (*array_fields, "seniority", "exact_only", "location_confirmed") if field in profile}
+    areas = [(mode, region) for mode in profile.get("work_modes", [])
+             for region in (profile.get("remote_regions", []) if mode == "Remote" else profile.get("locations", []))]
     queries = []
     if not questions:
         for lane, titles in lanes.items():
             for title in titles:
-                for region in regions:
-                    for suffix in ("careers jobs", "site:boards.greenhouse.io OR site:job-boards.greenhouse.io", "site:jobs.lever.co OR site:jobs.ashbyhq.com"):
-                        queries.append({"lane": lane, "query": f'"{title}" "{region}" {suffix}'})
-                    if "Remote" in profile.get("work_modes", []):
-                        queries.append({"lane": lane, "query": f'"{title}" remote "{region}" careers'})
+                for mode, region in areas:
+                    base = f'"{title}" "{region.split(",")[0].strip()}" {mode.lower()}'
+                    seniority = profile.get("seniority", "").strip()
+                    qualifiers = " ".join(filter(None, [seniority, " ".join(profile.get("employment_types", []))]))
+                    for index, suffix in enumerate(("careers jobs", "(site:boards.greenhouse.io OR site:job-boards.greenhouse.io)", "(site:jobs.lever.co OR site:jobs.eu.lever.co OR site:jobs.ashbyhq.com)")):
+                        query = " ".join(filter(None, [base, qualifiers if index == 0 else "", suffix]))
+                        queries.append({"lane": lane, "work_mode": mode, "region": region, "query": query})
+    tasks = [{"lane": lane, "roles": titles, "constraints": constraints,
+              "query_indices": [i for i, query in enumerate(queries) if query["lane"] == lane],
+              "deliverable": "Candidate jobs and coverage JSON; assess all constraints, including exclusions, before shortlisting."}
+             for lane, titles in lanes.items() if titles and not questions]
     return {"clarifications": list(dict.fromkeys(questions)), "queries": queries,
             "target_count": profile.get("target_count", 50),
-            "lanes": lanes, "note": "Use host web search; these queries do not execute a search."}
+            "lanes": lanes, "constraints": constraints, "tasks": tasks,
+            "note": "Use web search to run these queries. Apply the constraints to each result; queries alone cannot enforce eligibility."}

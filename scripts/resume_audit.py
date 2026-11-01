@@ -15,7 +15,8 @@ def audit(source, draft):
     original_numbers = set(NUMBER.findall(source))
     findings = []
     for index, line in enumerate(draft.splitlines(), 1):
-        if PLACEHOLDER.search(line):
+        visible = re.sub(r"!?\[([^\]\n]+)\]\([^\s)]+\)", r"\1", line)
+        if PLACEHOLDER.search(visible):
             findings.append({"line": index, "kind": "placeholder", "detail": "Resolve the placeholder before delivering the final resume."})
         if VAGUE.search(line):
             findings.append({"line": index, "kind": "wording", "detail": "Check whether a concrete contribution would say more than this phrase."})
