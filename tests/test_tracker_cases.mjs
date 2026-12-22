@@ -1,25 +1,28 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FIELDS, loadRuntime } from '../scripts/build_tracker.mjs';
+import { assertXlsx } from './xlsx_assertions.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dir = await fs.mkdtemp(path.join(root, '.cache/workbook-cases-'));
+const dir = await fs.mkdtemp(path.join(process.env.JOB_FINDER_TEST_TMP || os.tmpdir(), 'job-finder-workbook-cases-'));
 const { FileBlob, SpreadsheetFile } = await loadRuntime();
 const fixture = JSON.parse(await fs.readFile(path.join(root, 'examples/demo-jobs.json'), 'utf8'));
 const seed = fixture.jobs[0];
 const index = key => FIELDS.findIndex(item => item[0] === key);
 const results = [];
-await fs.mkdir(path.join(root, 'output/reverify'), { recursive: true });
 async function input(name, jobs) {
   const filename = path.join(dir, name + '.json');
   await fs.writeFile(filename, JSON.stringify({ jobs, coverage: [] }));
   return filename;
 }
 function build(filename, output, extra = []) {
-  return spawnSync(process.execPath, [path.join(root, 'scripts/build_tracker.mjs'), '--input', filename, '--output', output, ...extra], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  const result = spawnSync(process.execPath, [path.join(root, 'scripts/build_tracker.mjs'), '--input', filename, '--output', output, ...extra], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  if (result.status === 0) assertXlsx(output);
+  return result;
 }
 async function check(name, action) {
   const start = Date.now();
@@ -88,5 +91,6 @@ await check('500 multilingual records export with typed pay', async () => {
   assert.equal(sheet.getCell(508 - 1, index('company')).values[0][0], '示例 Société 499');
   assert.equal(sheet.getCell(8, index('salary_min')).values[0][0], 35000);
 });
-await fs.writeFile(path.join(root, 'output/reverify/workbook-results.json'), JSON.stringify({ results, dir }, null, 2));
+await fs.writeFile(path.join(dir, 'workbook-results.json'), JSON.stringify({ results, dir }, null, 2));
+console.log(`Test artifacts: ${dir}`);
 process.exitCode = results.some(result => result.status === 'fail') ? 1 : 0;

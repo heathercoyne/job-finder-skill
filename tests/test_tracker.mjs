@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FIELDS, loadRuntime } from '../scripts/build_tracker.mjs';
+import { assertXlsx } from './xlsx_assertions.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = await fs.mkdtemp(path.join(process.env.JOB_FINDER_TEST_TMP || os.tmpdir(), 'job-finder-tracker-'));
@@ -21,6 +22,7 @@ function run(...args) {
   return execFileSync(process.execPath, [builder, ...args], { cwd: root, encoding: 'utf8' });
 }
 run('--input', initialJson, '--output', initialXlsx);
+assertXlsx(initialXlsx);
 const original = await SpreadsheetFile.importXlsx(await FileBlob.load(initialXlsx));
 const sheet = original.worksheets.getItem('Jobs');
 assert.equal(sheet.getCell(8, 3).formulas[0][0], '');
@@ -57,6 +59,7 @@ changed.jobs[0].requirements = 'New requirement from refreshed source';
 const changedJson = path.join(dir, 'changed.json'), refreshedPath = path.join(dir, 'refreshed.xlsx');
 await fs.writeFile(changedJson, JSON.stringify(changed));
 run('--input', changedJson, '--previous', edited, '--output', refreshedPath);
+assertXlsx(refreshedPath);
 const refreshed = await SpreadsheetFile.importXlsx(await FileBlob.load(refreshedPath));
 const result = refreshed.worksheets.getItem('Jobs');
 const region = result.getRange('A8:AH12').values;

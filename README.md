@@ -1,26 +1,18 @@
 # Job Finder Skill
 
-Give it a job title, a resume, or both. It looks for suitable jobs, checks the original listings, and puts the useful information in an Excel file you can filter and keep using. Once you pick a job, it can help clean up and tailor your resume too.
+Tell Codex what kind of work you're looking for and where you can work. This skill helps it find relevant openings, check the employer's listing, and build an Excel tracker you can keep using as you apply. When you find a role you like, it can help tailor your resume too.
 
-I wanted the job search and the application tracker in one place. The point is to find things worth applying to and keep track of what happens next.
+You can start with a job title, a resume, or both. It asks about missing details that affect the search, such as location and remote work, then looks for direct matches and related roles that fit your experience.
 
-## Install
+Want to see the tracker first? Open the [demo workbook](examples/demo-tracker.xlsx). Every employer and vacancy in it is fictional. It has two shortlisted jobs and a third example in the Details sheet to show how excluded roles are kept for reference.
 
-This is a local skill for Codex. The repo is private for now, so you need GitHub access to download it.
+## Set it up
 
-### Download the folder
+Download this repository with **Code → Download ZIP**, then extract the whole folder. Keep `scripts`, `references`, `assets`, and `SKILL.md` together. Open Codex with access to the folder and ask:
 
-1. Click **Code → Download ZIP** on this repo.
-2. Extract the ZIP. Keep the whole folder, including `scripts`, `references`, and `assets`.
-3. Open Codex with access to that extracted folder and say:
+> Install this folder as my personal Codex skill named job-finder-skill. Keep the scripts, references, and templates with SKILL.md.
 
-   > Install this folder as my personal Codex skill named job-finder-skill. Keep the scripts, references, and templates with SKILL.md.
-
-Codex can copy it to its local skills folder. If it asks which folder you mean, give it the full path. Uploading only `SKILL.md` leaves out the code and templates.
-
-### Or use Git
-
-Current Codex documentation lists `~/.agents/skills` as the personal local skill directory. These commands use that location. If your installation has a different configured skill directory, use that instead. Don't clone over an existing installation.
+If you'd rather use Git, clone it into your personal skills directory. These examples use `~/.agents/skills`; use your configured directory if it differs.
 
 **Windows PowerShell**
 
@@ -36,87 +28,98 @@ mkdir -p "$HOME/.agents/skills"
 git clone https://github.com/heathercoyne/job-finder-skill.git "$HOME/.agents/skills/job-finder-skill"
 ```
 
-Git will need access to the private repo through your normal GitHub sign-in. Don't put tokens in the clone URL. Codex should pick up the skill; restart it if the skill doesn't appear. You can also ask `$skill-installer` to install it from this repository. [Official local skill setup](https://learn.chatgpt.com/docs/build-skills).
+Use a new folder for the clone. If Codex doesn't pick up the skill, restart it. You can also ask `$skill-installer` to install it from this repository. See the [local skill setup guide](https://learn.chatgpt.com/docs/build-skills) for more about installation.
 
-To update a Git installation, run `git pull --ff-only` inside the installed folder. Keep your resumes, searches and trackers somewhere else so updates don't touch them.
+To update a Git installation, run `git pull --ff-only` inside that folder. Keep personal searches and resumes elsewhere so updates don't touch them.
 
-## Use it
+## Try it
+
+For a job search:
 
 ```text
 Use $job-finder-skill to find junior data analyst jobs in London.
 Hybrid or remote from the UK is fine. Make me an Excel tracker.
 ```
 
+If you're starting from your experience:
+
 ```text
 Use $job-finder-skill with this resume. Find jobs that fit my experience,
 including a few adjacent roles. Ask me about location before searching.
 ```
 
-```text
-Use $job-finder-skill to tailor my resume to this job description.
-Keep it straightforward and don't add experience or numbers I haven't given you.
-```
+To update a tracker you've been using:
 
 ```text
 Refresh my job search using this existing tracker. Keep the statuses,
 application dates and notes I've already entered.
 ```
 
-## What's included
-
-- Job searches based on the role you want, your resume, or both. It can also look for related roles that make sense for your experience.
-- A short clarification step for missing location, remote/hybrid preferences and other details that actually affect the search.
-- Optional subagents for larger searches, with one coordinator merging the results.
-- A Python collector for public Greenhouse, Lever and Ashby boards, plus pages that publish JobPosting JSON-LD. It uses caching, request limits and a delay between requests to the same site.
-- Duplicate handling, original source links, verification times and a log of sources that worked or were blocked.
-- An Excel tracker with filters, status and priority dropdowns, pay, requirements, materials, deadlines, location, links, application dates and notes. Refreshing it keeps your progress. Full research detail sits on a separate sheet.
-- Resume editing for a selected job or role family, three starting layouts, a small text audit, and a reference library linking to MIT, Harvard and Yale examples. It opens relevant examples again when needed instead of pretending one format fits every job.
-- A fictional demo workbook and sample JSON files so you can see the output without doing a live search.
-
-## Resume edits
-
-The resume part should make your actual experience clearer and more relevant. It can reorganize sections, cut filler, rewrite vague bullets and bring useful evidence forward. It keeps your titles, dates, qualifications and level of contribution honest. If a better bullet needs a fact it doesn't have, it asks.
-
-The templates are starting points. It can keep your existing format or choose a simple layout for early-career, technical or experienced applicants. With document tools available, it can produce DOCX/PDF; otherwise it returns editable text. The writing should be specific and natural. No made-up metrics, generic “results-driven professional” paragraphs or keyword stuffing.
-
-## Running the scripts yourself
-
-Run the skill inside Codex with web access. The Python scripts are helpers; they don't search the web or rewrite a resume by themselves.
-
-The helpers need Python 3.10+ with no extra Python packages. Excel export uses Node.js and the `@oai/artifact-tool` library bundled with supported Codex desktop environments. Ask Codex to load its workspace dependencies if `python` or `node` is missing, or if Windows opens the Microsoft Store instead. Codex can then use the full executable paths it receives. No npm install or OpenAI API key is needed. See [tracker setup](references/tracker.md) for other environments.
-
-From this folder:
+For resume work on its own:
 
 ```text
-python scripts/jobfinder.py plan --profile examples/profile.json --out output/plan.json
-python scripts/jobfinder.py merge --inputs examples/demo-jobs.json --out output/jobs.json
-python scripts/jobfinder.py validate --input output/jobs.json
-node scripts/build_tracker.mjs --input output/jobs.json --output output/jobs.xlsx
+Use $job-finder-skill to tailor my resume to this job description.
+Keep it straightforward and don't add experience or numbers I haven't given you.
+```
+
+## What you get
+
+The workbook has three sheets:
+
+- **Jobs** is the application tracker. Filter by role, location, fit or status, follow the posting and application links, and record your progress in the editable cells. Pay, deadlines, requirements and requested materials sit alongside each job.
+- **Details** keeps the full research, source evidence and reasons for including or excluding a role.
+- **Search log** records what was checked, which sources failed, and where information is missing.
+
+Refreshing with the previous workbook keeps your statuses, priorities, dates, outcomes, notes, extra Jobs rows and custom text columns. Older jobs stay in the tracker as `Not rechecked` when they don't appear in the new results. Refresh writes a new file by default. Extra sheets, custom formulas, charts or macros need an in-place spreadsheet edit; the rebuild command cannot preserve all those features.
+
+For resume work, the skill uses your actual experience to make the writing clearer and more relevant. It can reorganize sections, shorten bullets and bring useful evidence forward. If a stronger bullet needs a fact you haven't supplied, it asks. The repository includes three starting layouts and a reference library linking to MIT, Harvard and Yale examples. DOCX and PDF delivery depend on the document tools available in your environment; editable text is the fallback.
+
+## Run the helpers yourself
+
+Live job discovery happens through Codex's research tools. The Python helpers plan searches, collect supplied sources, merge results and validate the data. The collector supports public Greenhouse, Lever and Ashby boards, plus pages with JobPosting JSON-LD. It uses request limits, caching and a delay between requests to the same site.
+
+The Python scripts need Python 3.10+ and its standard library. Excel export also needs Node.js and the `@oai/artifact-tool` and `jszip` libraries bundled with supported Codex desktop environments. Ask Codex to load its workspace dependencies if the executables are missing or Windows opens the Microsoft Store. Use the returned paths; you don't need to install packages or supply an OpenAI API key. See [tracker setup](references/tracker.md) for details.
+
+These commands use only the fictional examples and write to `runs/demo/`:
+
+```text
+python scripts/jobfinder.py plan --profile examples/profile.json --out runs/demo/plan.json
+python scripts/jobfinder.py merge --inputs examples/demo-jobs.json --out runs/demo/jobs.json
+python scripts/jobfinder.py validate --input runs/demo/jobs.json
+node scripts/build_tracker.mjs --input runs/demo/jobs.json --output runs/demo/jobs.xlsx
+```
+
+Choose a fresh output path if a workbook already exists. For a live collection, supply a manifest of real employer boards found during research. The included source manifest is fictional too. See [research](references/research.md) and [the JSON contract](references/data-contract.md).
+
+## Check your changes
+
+Run the offline tests from the repository folder:
+
+```text
 python -m unittest discover -s tests -v
+node tests/test_xlsx_compat.mjs
 node tests/test_tracker.mjs
 node tests/test_tracker_cases.mjs
 ```
 
-For live collection, create a source manifest from real employer boards discovered during research. See [research](references/research.md) and [the JSON contract](references/data-contract.md). The included demo jobs and manifest are fictional.
+The Python tests cover planning, collection with mocked responses, merging, validation, resume text checks and file protections. The tracker tests cover saved cell values, editable progress, repeated refreshes, custom columns, empty searches, invalid input and a 500-job export. They inspect the saved ZIP/XML independently of the spreadsheet importer to catch invalid formula caches that a round trip can miss. These checks do not replace opening a workbook in Microsoft Excel.
 
-The Python tests run offline. The tracker integration test uses the bundled spreadsheet runtime and writes temporary workbooks to your system temp folder. In a restricted sandbox, point `TEMP`/`TMP` and `JOB_FINDER_TEST_TMP` at a writable scratch directory first.
+Both tracker suites write to temporary folders and print their locations. Set `JOB_FINDER_TEST_TMP` to an existing writable folder if you want to choose where those files go. The case report stays there too. In a restricted sandbox, set `TEMP` and `TMP` to that folder as well. Set `JOB_FINDER_TEST_PYTHON` to the Python executable if `python` isn't on your path. The file-alias test creates a hardlink, which some sandboxes block.
 
-The separate tracker case suite checks empty searches, invalid input, repeated refreshes, file aliases and a 500-job export. It writes test files under `.cache/` and a result report under `output/`; neither is part of the release. The alias case creates a temporary hardlink, which some restricted sandboxes block.
+## Keep personal files separate
 
-## Personal files and credentials
+Keep resumes, profiles, searches and application trackers outside the installed skill. If you're working in a checkout, `private/` and `runs/` are ignored. The ignore rules also cover common documents, data exports and credential files; the fictional examples are explicitly included.
 
-This repo contains code, templates, public reference links and fictional examples. Keep your resumes, profiles, search results and application trackers outside the installed folder. If you work inside a checkout, use `private/` or `runs/`; both are ignored.
-
-The ignore file also covers environment files, credential/key files, spreadsheets, documents and common search-data exports. Only the reviewed examples are included. Before publishing changes, run:
+Before publishing your own changes, the local release checker can review working files, staged contents and Git history for common secret formats, private file types and personal machine paths:
 
 ```text
 python scripts/check_release.py --history
 ```
 
-This checks working files, staged contents and Git history for common secret formats, private file types and personal machine paths. It reports file locations without printing matching secrets. It parses workbook XML, including encoded text, and checks archived workbooks even if their filenames changed. The collector uses public sources and rejects URLs with embedded credentials.
+It reports locations without printing matching secrets and checks text inside workbook XML. Review its scope before running it in a checkout that contains personal material.
 
-## A few practical limits
+## Limits
 
-No tool can find every vacancy on the internet. Some sites block automated reads, some listings are outdated, and many leave pay or deadlines out. The skill records those gaps. Agents handle discovery and judgment; the scripts handle repetitive collection and spreadsheet work. A feed dump still needs a relevance review.
+Search coverage depends on the sources available. Some sites block access, listings go stale, and employers often omit pay, deadlines or eligibility details. The skill records those gaps and checks shortlisted roles against the original source. It cannot guarantee every vacancy or an interview.
 
-It doesn't submit applications, contact employers or send your resume to review services. Personal run files belong outside this repository. The workbook rebuild preserves Jobs data and custom literal columns; custom sheets/formulas/macros need an in-place spreadsheet edit instead.
+Applications remain yours to submit. The skill doesn't create accounts, contact employers, send resumes or apply on your behalf.

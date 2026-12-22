@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { hyperlinkCaches } from './xlsx_compat.mjs';
 
 export const FIELDS = [
   ['status', 'Status', 17], ['priority', 'Priority', 12], ['company', 'Company', 24],
@@ -44,7 +45,8 @@ export async function loadRuntime() {
     try {
       const require = createRequire(path.join(path.resolve(root), '__runtime__.cjs'));
       const modulePath = require.resolve('@oai/artifact-tool');
-      return await import(pathToFileURL(modulePath).href);
+      const JSZip = require('jszip');
+      return { ...await import(pathToFileURL(modulePath).href), JSZip };
     } catch (error) {
       if (!['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'].includes(error.code)) throw error;
     }
@@ -299,7 +301,7 @@ async function main() {
   }
   const input = JSON.parse((await fs.readFile(args.input, 'utf8')).replace(/^\uFEFF/, ''));
   if (!Array.isArray(input.jobs)) throw new Error('Input must be a job envelope');
-  const { Workbook, FileBlob, SpreadsheetFile } = await loadRuntime();
+  const { Workbook, FileBlob, SpreadsheetFile, JSZip } = await loadRuntime();
   const previous = await previousRows(args.previous, FileBlob, SpreadsheetFile);
   const { rows, details } = combine(input.jobs, previous.rows);
   const workbook = Workbook.create();
@@ -313,12 +315,20 @@ async function main() {
   const last = styleTable(jobs, HEADER, headers, grid, allFields.map(x => x[2]), 'JobsTable', allFields.map(([key], i) => EDITABLE.has(key) || i >= FIELDS.length ? i : -1).filter(i => i >= 0));
   jobs.freezePanes.freezeColumns(4);
   jobs.getRange(`A${HEADER + 1}:${col(headers.length - 1)}${last}`).format.wrapText = true;
+  const links = [];
   for (let i = 0; i < FIELDS.length; i++) {
     const key = FIELDS[i][0], range = jobs.getRange(`${col(i)}${HEADER + 1}:${col(i)}${last}`);
     if (DATES.has(key)) range.setNumberFormat('yyyy-mm-dd');
     if (['salary_min', 'salary_max'].includes(key)) range.setNumberFormat('#,##0.##');
     if (['posting_url', 'apply_url'].includes(key)) {
-      rows.forEach((job, r) => { if (job[key]) jobs.getRange(`${col(i)}${HEADER + r + 1}`).formulas = [[hyperlink(job[key], key === 'apply_url' ? 'Apply' : 'View posting')]]; });
+      rows.forEach((job, r) => {
+        if (!job[key]) return;
+        const ref = `${col(i)}${HEADER + r + 1}`;
+        const label = key === 'apply_url' ? 'Apply' : 'View posting';
+        const formula = hyperlink(job[key], label);
+        jobs.getRange(ref).formulas = [[formula]];
+        links.push({ ref, label, formula });
+      });
       range.format.font = { name: 'Arial', size: 10, color: '#165DAA', underline: 'single' };
     }
   }
@@ -356,6 +366,7 @@ async function main() {
   console.log(review.ndjson ?? JSON.stringify(review));
   await fs.mkdir(path.dirname(path.resolve(args.output)), { recursive: true });
   const xlsx = await SpreadsheetFile.exportXlsx(workbook);
+  xlsx.data = await hyperlinkCaches(xlsx.data, JSZip, links);
   await xlsx.save(args.output);
   if (args.preview) {
     const preview = await workbook.render({ sheetName: 'Jobs', range: 'A1:H13', scale: 1.5, format: 'png' });

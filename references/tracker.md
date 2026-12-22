@@ -2,7 +2,7 @@
 
 ## Runtime
 
-The builder uses `@oai/artifact-tool` from the host's bundled spreadsheet runtime. In Codex, use `load_workspace_dependencies` to locate the Node executable and Node package directory. Set `CODEX_DEPENDENCY_NODE_MODULES` to that package directory if it is not automatically found. The script also checks the usual `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules` path. Do not install a similarly named third-party package or modify the bundled runtime.
+The builder uses `@oai/artifact-tool` and `jszip` from the host's bundled spreadsheet runtime. In Codex, use `load_workspace_dependencies` to locate the Node executable and Node package directory. Set `CODEX_DEPENDENCY_NODE_MODULES` to that package directory if it is not automatically found. The script also checks the usual `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules` path. Do not install a similarly named third-party package or modify the bundled runtime.
 
 Use the host spreadsheet skill's creation marker/verification workflow when available. No npm install is required in Codex. Outside a host that supplies this runtime, discovery/collection/merge still work with standard Python; provide the JSON to an available spreadsheet tool using this layout. The builder fails clearly when the runtime is unavailable.
 
@@ -33,6 +33,7 @@ The builder reconstructs the three managed sheets. Arbitrary custom sheets, char
 
 ## Delivery checks
 
+- The bundled evaluator cannot calculate `HYPERLINK`; its diagnostic text is not a valid Excel error cache. The builder normalizes only its generated hyperlink caches to string labels before saving, preserving the formulas, styles and other package parts. `tests/check_xlsx.py` independently checks saved cell values and hyperlink caches; a round trip through the same spreadsheet importer is insufficient to establish Excel compatibility.
 - New Jobs rows are shortlisted and verified, or explicitly marked synthetic examples; excluded/unassessed records appear only in Details.
 - Company/title/links are present, IDs unique, currencies/periods explicit, unknown values distinct from zero.
 - Formula-like listing text remains literal. Only controlled summary and hyperlink formulas execute.
